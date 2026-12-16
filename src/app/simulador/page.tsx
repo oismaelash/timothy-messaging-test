@@ -5,8 +5,9 @@
  * Envia via /api/simulator/send (WebhookGuru na frente, ou direto ao back no
  * modo local) e atualiza a conversa em tempo real por SSE, sem recarregar.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { formatTime } from '@/lib/format';
+import { Avatar, ChatViewport, Icon, ThemeSwitch } from '../chat/ui';
 
 interface Identity { name: string; phone: string }
 interface Message { id: number; direction: 'in' | 'out'; body: string; createdAt: string }
@@ -19,6 +20,7 @@ export default function SimuladorPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
   const chatRef = useRef<HTMLDivElement>(null);
 
   // Recupera a sessão do "aparelho" e reencontra a conversa pelo telefone.
@@ -40,23 +42,61 @@ export default function SimuladorPage() {
       .catch(() => {});
   }, []);
 
-  const refresh = useCallback(async () => {
-    if (contactId == null) return;
-    try {
-      const r = await fetch(`/api/contacts/${contactId}`);
-      const data = await r.json();
-      setMessages(data.messages ?? []);
-    } catch { /* EventSource tenta de novo sozinho */ }
-  }, [contactId]);
-
-  // Carga inicial + atualização em tempo real via SSE.
   useEffect(() => {
     if (contactId == null) return;
-    refresh();
+
+    const controller = new AbortController();
+    let loading = false;
+    let queued = false;
+
+    async function refresh() {
+      if (controller.signal.aborted) return;
+      if (loading) {
+        queued = true;
+        return;
+      }
+      loading = true;
+      try {
+        const r = await fetch(`/api/contacts/${contactId}`, {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (!r.ok) return;
+        const data: { messages: Message[] } = await r.json();
+        if (controller.signal.aborted) return;
+        setMessages((current) => {
+          const next = data.messages;
+          // Messages are append-only. Don't jump to the bottom on an idle sync.
+          return current.length === next.length &&
+            current.every((message, index) => message.id === next[index].id) ? current : next;
+        });
+      } catch { /* Retry on the next event, reconnection or return to the tab. */ }
+      finally {
+        loading = false;
+        if (queued) {
+          queued = false;
+          void refresh();
+        }
+      }
+    }
+
+    function refreshIfVisible() {
+      if (!document.hidden && !loading) void refresh();
+    }
+
+    void refresh();
     const source = new EventSource(`/api/events?contactId=${contactId}`);
-    source.onmessage = () => refresh();
-    return () => source.close();
-  }, [contactId, refresh]);
+    source.onopen = refresh;
+    source.onmessage = refresh;
+    // The shared outbox resumes at a high-water mark on each connection.
+    // Reconcile on open/reopen or when the tab becomes visible, without polling the UI.
+    document.addEventListener('visibilitychange', refreshIfVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', refreshIfVisible);
+      source.close();
+      controller.abort();
+    };
+  }, [contactId]);
 
   useEffect(() => {
     chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight });
@@ -76,6 +116,7 @@ export default function SimuladorPage() {
     event.preventDefault();
     if (!identity || !draft.trim() || sending) return;
     setSending(true);
+    setError('');
     try {
       const r = await fetch('/api/simulator/send', {
         method: 'POST',
@@ -99,48 +140,42 @@ export default function SimuladorPage() {
             }
           }
         }
-      }
-    } finally {
+      } else { setError('Não foi possível enviar. Seu texto foi mantido.'); }
+    } catch { setError('Não foi possível confirmar o envio. Confira a conversa antes de tentar novamente.'); } finally {
       setSending(false);
     }
   }
 
-  return (
-    <div className="phone-shell">
-      <div className="phone-header">
-        <strong>{identity ? 'Timothy' : 'WhatsApp (simulado)'}</strong>
-        <span>{identity ? 'online' : 'Identifique-se para conversar'}</span>
-      </div>
-
-      {!identity ? (
-        <form className="identify-form" onSubmit={identify}>
-          <label htmlFor="name">Seu nome</label>
-          <input id="name" name="name" placeholder="Maria Silva" required />
-          <label htmlFor="phone">Seu telefone</label>
-          <input id="phone" name="phone" placeholder="+55 85 99999-0000" required />
-          <button type="submit" className="wa">Iniciar conversa</button>
+  return <main className="chat-product simulator-stage">
+    <ChatViewport />
+    <div className="simulator-caption"><a href="/" className="chat-link"><Icon name="back" /> Início</a><span>Simulador • Timothy</span></div>
+    <section className="simulator-frame" aria-label="Simulador de mensagens">
+      <header className="thread-header simulator-header">
+        <a href="/" className="chat-icon-button simulator-back" aria-label="Início"><Icon name="back" /></a>
+        <Avatar name="Timothy" />
+        <div className="thread-who"><strong>Timothy</strong><small>{identity ? 'Conversa simulada' : 'Simulador de mensagens'}</small></div>
+        <ThemeSwitch />
+      </header>
+      {!identity ? <form className="simulator-identify" onSubmit={identify}>
+        <div className="sim-hero-icon"><Icon name="chat" /></div>
+        <h1>Inicie uma conversa</h1>
+        <p>Você está no lado do cliente. Use um nome e um telefone fictícios para testar o atendimento.</p>
+        <label htmlFor="name">Seu nome</label><input id="name" name="name" placeholder="Cliente fictício" required />
+        <label htmlFor="phone">Seu telefone</label><input id="phone" name="phone" inputMode="tel" type="tel" placeholder="+1 202 555 0123" required />
+        <button type="submit" className="sim-start">Iniciar conversa</button>
+      </form> : <>
+        <div className="thread-history chat-wall" ref={chatRef} role="log" aria-label="Histórico da conversa" tabIndex={0}>
+          <p className="thread-note">Conversa de demonstração. Use apenas dados fictícios.</p>
+          {messages.map((m) => <div key={m.id} className={`chat-bubble ${m.direction === 'in' ? 'out' : 'in'}`}>
+            {m.body}<time dateTime={m.createdAt}>{formatTime(m.createdAt)}{m.direction === 'in' && <span title="Mensagem registrada" aria-label="Mensagem registrada"><Icon name="check" /></span>}</time>
+          </div>)}
+        </div>
+        {error && <p className="thread-error" role="alert">{error}</p>}
+        <form className="thread-composer simulator-composer" onSubmit={send}>
+          <input aria-label="Mensagem" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Mensagem" />
+          <button type="submit" className="chat-send" aria-label="Enviar" title="Enviar" disabled={sending || !draft.trim()}><Icon name="send" /></button>
         </form>
-      ) : (
-        <>
-          <div className="chat-area" ref={chatRef}>
-            {messages.map((m) => (
-              <div key={m.id} className={`bubble ${m.direction === 'out' ? 'in' : 'out'}`}>
-                {m.body}
-                <time>{formatTime(m.createdAt)}</time>
-              </div>
-            ))}
-          </div>
-          <form className="chat-input" onSubmit={send}>
-            <input
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder="Mensagem"
-              autoFocus
-            />
-            <button type="submit" className="wa" disabled={sending || !draft.trim()}>Enviar</button>
-          </form>
-        </>
-      )}
-    </div>
-  );
+      </>}
+    </section>
+  </main>;
 }

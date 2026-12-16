@@ -16,6 +16,7 @@ import { config } from './config';
 import { createDatabase } from './persistence/database';
 import { createDirectStore, createUnitOfWork } from './persistence/unit-of-work.pg';
 import { SseHub } from './realtime/sse-hub';
+import { createSharedOutboxFeed } from './realtime/shared-outbox-feed';
 import { createFallbackSuggester } from './ai/fallback-suggester';
 import { createOpenRouterSuggester } from './ai/openrouter-suggester';
 
@@ -30,6 +31,7 @@ export interface App {
     suggestReplies: ReturnType<typeof makeSuggestReplies>;
   };
   hub: SseHub;
+  sharedFeed: ReturnType<typeof createSharedOutboxFeed> | null;
   store: Store;
 }
 
@@ -37,8 +39,7 @@ const globalCache = globalThis as unknown as { __timothyApp?: Promise<App> };
 
 /**
  * Relay da outbox: publica no hub os eventos gravados e marca como
- * publicados. Roda inline após cada escrita (drenagem imediata); num
- * cenário com várias instâncias, viraria um worker com lock — ver README.
+ * publicados. Mantido apenas no modo local de processo único (PGlite).
  */
 function makeRelayPublisher(store: Store, hub: SseHub): EventPublisher {
   return {
@@ -61,15 +62,19 @@ export function getApp(): Promise<App> {
   if (!globalCache.__timothyApp) {
     globalCache.__timothyApp = (async (): Promise<App> => {
       const db = await createDatabase(config);
-      const uow = createUnitOfWork(db);
+      const sharedFeed = config.databaseUrl ? createSharedOutboxFeed(db) : null;
+      const uow = createUnitOfWork(db, sharedFeed !== null);
       const store = createDirectStore(db);
       const hub = new SseHub();
-      const publisher = makeRelayPublisher(store, hub);
+      // Shared Postgres streams read committed rows directly. A global
+      // published_at cannot tell whether another instance saw an event.
+      const publisher = sharedFeed ? { publish() {} } : makeRelayPublisher(store, hub);
       const suggester = config.openRouter.apiKey
         ? createOpenRouterSuggester(config.openRouter)
         : null;
       return {
         hub,
+        sharedFeed,
         store,
         useCases: {
           receiveInboundMessage: makeReceiveInboundMessage({ uow, publisher }),

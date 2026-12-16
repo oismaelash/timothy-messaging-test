@@ -56,6 +56,9 @@ export async function migrate(db: Executor): Promise<void> {
   await db.query(
     'CREATE INDEX IF NOT EXISTS idx_outbox_unpublished ON outbox_events (id) WHERE published_at IS NULL'
   );
+  await db.query(
+    'CREATE INDEX IF NOT EXISTS idx_outbox_contact_id ON outbox_events (contact_id, id)'
+  );
 }
 
 export async function createDatabase(config: { databaseUrl: string; pgliteDir: string }): Promise<Database> {
@@ -88,7 +91,11 @@ export async function createDatabase(config: { databaseUrl: string; pgliteDir: s
         }
       },
     };
-    await migrate(db);
+    // Two instances can boot against the same empty database concurrently.
+    await db.transaction(async (tx) => {
+      await tx.query('SELECT pg_advisory_xact_lock($1::bigint)', [851284054]);
+      await migrate(tx);
+    });
     return db;
   }
 

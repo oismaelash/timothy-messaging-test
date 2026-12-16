@@ -5,6 +5,7 @@
  * é processado localmente pelo MESMO parser do webhook (modo local, sem
  * chamada externa).
  */
+import { createHash, randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { getApp } from '@/infrastructure/composition';
 import { config } from '@/infrastructure/config';
@@ -26,16 +27,32 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Informe nome, telefone e mensagem' }, { status: 422 });
   }
 
-  const payload: WaWebhookPayload = {
+  // IDs da demo: todos fictícios. Mantenha o telefone informado como chave
+  // do contato para que o simulador encontre conversas já existentes.
+  const digest = createHash('sha256').update(phone).digest();
+  const demoUserId = `US.sim.${digest.subarray(0, 8).toString('hex')}`;
+  const payload = {
+    object: 'whatsapp_business_account',
     entry: [{
+      id: '0',
       changes: [{
+        field: 'messages',
         value: {
-          contacts: [{ profile: { name } }],
-          messages: [{ from: phone, type: 'text', text: { body: text } }],
+          messaging_product: 'whatsapp',
+          metadata: { display_phone_number: '12025550100', phone_number_id: '0' },
+          contacts: [{ profile: { name }, wa_id: phone, user_id: demoUserId }],
+          messages: [{
+            from: phone,
+            from_user_id: demoUserId,
+            id: `wamid.sim.${randomUUID()}`,
+            timestamp: String(Math.floor(Date.now() / 1000)),
+            type: 'text',
+            text: { body: text },
+          }],
         },
       }],
     }],
-  };
+  } satisfies WaWebhookPayload;
 
   if (config.webhookGuruEndpoint) {
     const upstream = await fetch(config.webhookGuruEndpoint, {

@@ -7,12 +7,23 @@
 import type { App } from '../composition';
 
 export interface WaWebhookPayload {
+  object?: string;
   entry?: {
+    id?: string;
     changes?: {
+      field?: string;
       value?: {
-        metadata?: unknown; // phone_number_id da Meta; irrelevante na simulação
-        contacts?: { profile?: { name?: string }; wa_id?: string }[];
-        messages?: { from?: string; type?: string; text?: { body?: string } }[];
+        messaging_product?: string;
+        metadata?: { display_phone_number?: string; phone_number_id?: string };
+        contacts?: { profile?: { name?: string }; wa_id?: string; user_id?: string }[];
+        messages?: {
+          from?: string;
+          from_user_id?: string;
+          id?: string;
+          timestamp?: string;
+          type?: string;
+          text?: { body?: string };
+        }[];
         statuses?: unknown[]; // confirmações de entrega/leitura; fora do escopo
       };
     }[];

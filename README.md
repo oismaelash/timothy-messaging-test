@@ -4,16 +4,19 @@ Teste prático para a vaga de Analista de Implementação (Timothy): um ambiente
 simples de mensageria que simula o WhatsApp enviando mensagens para um CRM,
 com front-end, back-end e banco de dados.
 
+A [demo já publicada](https://timothy-messaging-test.vercel.app/) roda em outro
+estado do código e não é prova desta versão local. Não use dados reais no CRM
+sem proteção de acesso e ambiente isolado.
+
 ## O que está pronto
 
 **Obrigatórios**
 - **Simulador de WhatsApp** (`/simulador`): o cliente informa nome e telefone
   e envia mensagens em uma tela de chat com cara de WhatsApp.
 - **Back-end como integração WhatsApp** (`/api/webhooks/whatsapp`): recebe
-  mensagens no mesmo formato de webhook da WhatsApp Cloud API (Meta) e salva
-  no banco. Inclui o GET de verificação (`hub.challenge`) que a Meta exige ao
-  cadastrar a URL. Trocar o simulador pela API oficial é só apontar o webhook
-  da Meta.
+  mensagens de texto no envelope de webhook da WhatsApp Cloud API (Meta) e
+  salva no banco. Inclui o GET de verificação (`hub.challenge`). Uma integração
+  real exige as adaptações listadas em "Limitações conhecidas".
 - **CRM** (`/crm`): lista os contatos que enviaram mensagem (com última
   mensagem, horário, status e não lidas) e, ao abrir um contato, mostra o
   histórico completo da conversa.
@@ -22,8 +25,10 @@ com front-end, back-end e banco de dados.
 - **Resposta pelo CRM**: o atendente responde na conversa e a resposta aparece
   no simulador do cliente.
 - **Tempo real sem recarregar**: Server-Sent Events (`/api/events`) alimentado
-  por uma outbox transacional — o evento grava no banco junto com a mensagem
-  e o relay publica após o commit.
+  por uma outbox transacional: o evento é gravado junto com a mensagem. Com
+  PostgreSQL compartilhado, cada stream lê da mesma outbox, mesmo quando o
+  navegador e a escrita chegam a processos diferentes. No modo local com
+  PGlite, o relay informa o hub do próprio processo.
 - **Status do contato**: `Novo`, `Em atendimento`, `Fechado`. Responder um
   contato novo move para "Em atendimento"; mensagem nova em contato fechado
   reabre a conversa.
@@ -55,6 +60,27 @@ Para testar o fluxo de ponta a ponta:
    "Sugerir com IA".
 3. A resposta aparece no simulador em tempo real, sem recarregar a página.
 
+### Interface
+
+O simulador tem moldura no desktop e ocupa a tela no celular. No CRM, o desktop
+mostra navegação, lista e conversa lado a lado. O nome no cabeçalho abre o painel
+de dados do contato, com telefone, status e resumo da conversa; feche com o botão
+ou com Esc. No celular, a lista e a conversa abrem separadas. Busque por nome ou telefone, filtre por não lidas ou status e use
+o botão **IA** ao lado do campo de resposta para abrir as sugestões sem enviar
+nada automaticamente. O botão de tema vale para os dois lados.
+
+A interface foi inspirada na [referência visual de WhatsApp Web](https://github.com/jazimabbas/whatsapp-web-ui)
+e na [descrição de design do WhatsApp pela Meta](https://www.meta.com/design-at-meta/blog/whatsapp-user-interface-update/).
+Não há grupos, favoritos, chamadas ou anexos neste teste. O tique significa que
+a mensagem está registrada nesta demo, não confirmação de leitura ou entrega
+pela rede do WhatsApp.
+
+No celular, campos de texto usam 16 px ou mais, sem limitação de zoom. Cabeçalho
+e campo de resposta ficam fora da área que rola; a gaveta de IA tem rolagem
+própria se necessário. A altura acompanha `100dvh` e o viewport visual quando
+há suporte e o zoom está em 100%. O teclado em Safari físico ainda precisa de
+validação.
+
 ### Testes
 
 ```bash
@@ -70,12 +96,22 @@ npm run build         # build de produção com checagem de tipos
 - `tests/outbox.test.ts`: integração com PGlite de verdade — mensagem e
   evento gravam na mesma transação, rollback não grava nada, relay publica
   e marca `published_at`.
-- `tests/e2e.test.mjs`: fluxo completo via HTTP (8 cenários), contrato do
-  webhook da Meta com mock local (handshake GET, payload real completo,
-  evento só de `statuses`) e tempo real SSE de ponta a ponta.
+- `tests/e2e.test.mjs`: fluxo completo via HTTP, contrato do webhook com
+  exemplos locais (handshake GET, evento de texto e evento de `statuses`),
+  envelope emitido pelo simulador com relay local e tempo real SSE.
 - `tests/persistence.test.mjs`: escreve, reinicia o servidor no mesmo
   diretório de dados e confere que as mensagens continuam lá.
 
+Validação opcional com dois processos locais e PostgreSQL descartável (sem
+providores externos):
+
+```bash
+npm run build
+TIMOTHY_TEST_PG_BIN=/caminho/do/postgresql/bin node --test tests/cross-instance-sse.test.mjs
+```
+
+Se a instalação do PostgreSQL estiver em outra pasta, use também
+`TIMOTHY_TEST_PG_SHARE` para apontar para a pasta de dados estáticos do binário.
 Nenhum teste chama Meta, OpenRouter ou WebhookGuru de verdade.
 
 ## Arquitetura (hexagonal)
@@ -96,7 +132,7 @@ src/
   infrastructure/         adapters:
     persistence/          Postgres (pg em produção | PGlite embutido local),
                           repositórios SQL, outbox (tabela + relay), UnitOfWork
-    realtime/sse-hub.ts   hub SSE em memória (EventPublisher)
+    realtime/             hub SSE do modo local e leitura da outbox compartilhada
     ai/                   OpenRouter (ReplySuggester remoto) + fallback local
     web/webhook-parser.ts payload da WhatsApp Cloud API -> use cases
     composition.ts        composition root (singleton por processo)
@@ -110,8 +146,8 @@ Por que hexagonal neste escopo: o avaliador vai ler o código, e o desenho
 deixa as decisões óbvias — cada use case tem responsabilidade única e é
 testável sem subir servidor nem banco (os unitários rodam com mocks das
 ports). Os adapters são trocáveis: banco embutido vira Neon por env var, o
-simulador vira a Meta apontando o webhook, o suggestor local vira OpenRouter
-por env var, sem tocar no centro.
+simulador e a rota de webhook passam pelo mesmo parser; o sugeridor local
+pode ser substituído pelo OpenRouter sem tocar no centro.
 
 ## Decisões técnicas
 
@@ -119,9 +155,11 @@ por env var, sem tocar no centro.
   mesma base; as rotas só traduzem HTTP para use cases.
 - **Postgres** com dois drivers isolados em `infrastructure/persistence`:
   PGlite local (zero setup) e `pg` com `DATABASE_URL` (Neon) em produção.
-- **Tempo real por SSE + outbox transacional**: cada mensagem grava seu
-  evento na mesma transação; um relay drena a outbox e publica no hub SSE
-  após o commit. Sem Redis ou broker — o volume do teste não justifica.
+- **Tempo real por SSE + outbox transacional**: cada mensagem grava o evento
+  na mesma transação. Cada stream segue a outbox compartilhada por ID, com
+  filtro por contato quando aplicável, sem Redis ou broker. Ao abrir ou retomar
+  o SSE, simulador, lista e conversa do CRM consultam o banco para recuperar
+  mensagens do intervalo. A interface não faz polling periódico do histórico.
 - **WebhookGuru na frente (opcional)**: com `WEBHOOKGURU_ENDPOINT`
   configurado, o simulador posta lá e o WebhookGuru entrega no webhook
   público; vazio, o envio é direto ao mesmo parser do webhook (modo local).
@@ -144,6 +182,44 @@ por env var, sem tocar no centro.
 | POST | `/api/contacts/:id/messages` | Resposta do atendente (`{ "body": "..." }`) |
 | GET | `/api/contacts/:id/suggestions` | 3 sugestões (`source`: `ai` ou `fallback`) |
 
+### Exemplo de evento de texto do simulador
+
+O simulador gera o envelope de uma [mensagem recebida da Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/)
+com telefone disponível. Exemplo com dados fictícios (IDs do simulador não
+são emitidos pela Meta):
+
+```json
+{
+  "object": "whatsapp_business_account",
+  "entry": [{
+    "id": "0",
+    "changes": [{
+      "field": "messages",
+      "value": {
+        "messaging_product": "whatsapp",
+        "metadata": { "display_phone_number": "12025550100", "phone_number_id": "0" },
+        "contacts": [{ "profile": { "name": "Cliente fictício" }, "wa_id": "12025550123", "user_id": "US.sim.980239b79aee5c45" }],
+        "messages": [{
+          "from": "12025550123",
+          "from_user_id": "US.sim.980239b79aee5c45",
+          "id": "wamid.sim.97a83658-d617-4e36-85db-4b78f0c6ca2b",
+          "timestamp": "1797415200",
+          "type": "text",
+          "text": { "body": "Olá, mensagem de exemplo." }
+        }]
+      }
+    }]
+  }]
+}
+```
+
+`timestamp` é o horário Unix em segundos, como string. No modo local, o
+simulador entrega esse objeto diretamente ao mesmo parser da rota de webhook,
+sem chamar um serviço externo. No modo de relay, envia o mesmo objeto ao
+endpoint configurado. O parser do teste salva o texto pelo telefone informado;
+não resolve usuários sem telefone por BSUID, nem usa o ID ou horário do evento
+para deduplicar ou ordenar mensagens.
+
 ## Decisões de modelagem
 
 - **Contato identificado pelo telefone** (chave única), como no WhatsApp;
@@ -165,12 +241,18 @@ com dados reais de clientes sem resolver autenticação antes.
 ## Limitações conhecidas (próximos passos naturais)
 
 - Sem autenticação no CRM: ver seção acima.
-- O hub SSE é em memória (uma instância por processo): com múltiplas
-  instâncias serverless, cada uma tem seu hub — o relay da outbox viraria um
-  worker com lock (ex.: `SELECT ... FOR UPDATE SKIP LOCKED`) e o fan-out
-  iria para um broker. O caminho já está isolado atrás das ports.
-- O relay drena a outbox inline após cada escrita; sob carga, um worker
-  dedicado com polling na tabela assumiria.
+- Em PostgreSQL, cada stream consulta a outbox aproximadamente uma vez por
+  segundo quando ocioso (cerca de 60 consultas por minuto por stream). A tela
+  do CRM no desktop pode ter dois streams (lista e conversa). Custo e
+  comportamento serverless não foram medidos; para carga maior, avaliar
+  retenção da outbox e fan-out compartilhado.
+- Conexões novas partem do último ID já gravado. Não há replay por
+  `Last-Event-ID` nem garantia de entrega exatamente uma vez; a leitura na
+  abertura/reconexão recupera o estado atual. No PGlite, SSE é de um processo.
+- A escrita de eventos no PostgreSQL usa um advisory lock curto antes de
+  alocar o ID. Todos os escritores devem usar o mesmo adapter, com cache da
+  sequência em 1. O índice novo pode bloquear escritas enquanto é criado;
+  planeje a aplicação da migração com o responsável pelo banco.
 - Sem validação de assinatura do webhook: com a Meta de verdade, validar o
   `X-Hub-Signature-256` e usar `WHATSAPP_VERIFY_TOKEN` próprio.
 - O simulador só envia texto; o webhook real também traz imagem, áudio etc.

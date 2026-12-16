@@ -1,0 +1,29 @@
+{
+  "name": "timothy-messaging-test",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ambiente de mensageria que simula o WhatsApp enviando mensagens para um CRM - teste prático Timothy",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "test": "npm run test:unit && npm run test:integration",
+    "test:unit": "node --import tsx --test tests/unit.test.ts",
+    "test:integration": "node --import tsx --test tests/outbox.test.ts && node --test tests/e2e.test.mjs tests/persistence.test.mjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.2.17",
+    "next": "15.1.6",
+    "pg": "^8.13.1",
+    "react": "19.0.0",
+    "react-dom": "19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "@types/pg": "^8.11.10",
+    "@types/react": "^19.0.4",
+    "@types/react-dom": "^19.0.2",
+    "tsx": "^4.23.16",
+    "typescript": "^5.7.3"
+  }
+}

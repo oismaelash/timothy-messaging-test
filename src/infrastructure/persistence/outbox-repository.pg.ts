@@ -2,9 +2,17 @@
 import type { OutboxRepository, StoredOutboxEvent } from '@/application/ports';
 import type { Executor } from './database';
 
-export function createOutboxRepository(db: Executor): OutboxRepository {
+// Shared by all writers of this application's outbox in one Postgres database.
+// The transaction releases the lock at commit/rollback. Allocate the SERIAL id
+// only after acquiring it, so a tailer cannot skip a lower id that commits late.
+const OUTBOX_WRITE_LOCK = 851284053;
+
+export function createOutboxRepository(db: Executor, serializeInTransaction = false): OutboxRepository {
   return {
     async add(event) {
+      if (serializeInTransaction) {
+        await db.query('SELECT pg_advisory_xact_lock($1::bigint)', [OUTBOX_WRITE_LOCK]);
+      }
       await db.query(
         'INSERT INTO outbox_events (type, contact_id, message_id, direction) VALUES ($1, $2, $3, $4)',
         [event.type, event.contactId, event.messageId, event.direction]

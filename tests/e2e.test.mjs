@@ -9,6 +9,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,14 +31,21 @@ async function waitForServer(timeoutMs = 90000) {
 }
 
 before(async () => {
-  server = spawn('npx', ['next', 'dev', '-p', String(PORT)], {
+  server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'dev', '-H', '127.0.0.1', '-p', String(PORT)], {
     env: { ...process.env, PGLITE_DIR: mkdtempSync(join(tmpdir(), 'timothy-e2e-')) },
     stdio: 'ignore',
   });
   await waitForServer();
 });
 
-after(() => { server?.kill('SIGTERM'); });
+async function stopServer(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, 'exit');
+  child.kill('SIGTERM');
+  await exited;
+}
+
+after(() => stopServer(server));
 
 function webhookPayload(name, phone, text) {
   return {
@@ -226,4 +235,84 @@ test('tempo real: evento SSE chega ao assinante após nova mensagem', async () =
   assert.equal(event.type, 'message.created');
   assert.equal(event.contactId, contactId);
   assert.equal(event.direction, 'out');
+});
+
+test('simulador envia envelope de texto ao relay local, e o webhook recebe o mesmo evento', async () => {
+  const captured = [];
+  const relay = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    captured.push({ method: req.method, contentType: req.headers['content-type'],
+      payload: JSON.parse(Buffer.concat(chunks).toString('utf8')) });
+    res.writeHead(204).end();
+  });
+  relay.listen(0, '127.0.0.1');
+  await once(relay, 'listening');
+
+  const mockPort = 3102;
+  const mockBase = `http://127.0.0.1:${mockPort}`;
+  const app = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'dev', '-H', '127.0.0.1', '-p', String(mockPort)], {
+    env: { ...process.env, DATABASE_URL: '', OPENROUTER_API_KEY: '',
+      WEBHOOKGURU_ENDPOINT: `http://127.0.0.1:${relay.address().port}`,
+      PGLITE_DIR: mkdtempSync(join(tmpdir(), 'timothy-relay-')) },
+    stdio: 'ignore',
+  });
+  try {
+    const deadline = Date.now() + 45_000;
+    let ready = false;
+    while (Date.now() < deadline) {
+      if (await fetch(mockBase).then((r) => r.ok).catch(() => false)) { ready = true; break; }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    assert.ok(ready, 'app com relay local indisponível');
+    const phone = '+12025550123';
+    const name = 'Cliente fictício';
+    const body = 'Olá, mensagem de exemplo.';
+    const jsonHeaders = { 'content-type': 'application/json' };
+    const earliestSecond = Math.floor(Date.now() / 1000);
+    for (let i = 0; i < 2; i++) {
+      const response = await fetch(`${mockBase}/api/simulator/send`, {
+        method: 'POST', headers: jsonHeaders, body: JSON.stringify({ phone, name, body }),
+      });
+      assert.equal(response.status, 202);
+      assert.deepEqual(await response.json(), { forwarded: true });
+    }
+    assert.equal(captured.length, 2);
+    const { method, contentType, payload } = captured[0];
+    assert.equal(method, 'POST');
+    assert.equal(contentType, 'application/json');
+    assert.equal(payload.object, 'whatsapp_business_account');
+    assert.equal(payload.entry[0].id, '0');
+    const { field, value } = payload.entry[0].changes[0];
+    assert.equal(field, 'messages');
+    assert.equal(value.messaging_product, 'whatsapp');
+    assert.deepEqual(value.metadata, { display_phone_number: '12025550100', phone_number_id: '0' });
+    assert.equal(value.contacts[0].profile.name, name);
+    assert.equal(value.contacts[0].wa_id, phone);
+    assert.match(value.contacts[0].user_id, /^US\.sim\.[a-f0-9]{16}$/);
+    const message = value.messages[0];
+    assert.equal(message.from, phone);
+    assert.equal(message.from_user_id, value.contacts[0].user_id);
+    assert.match(message.id, /^wamid\.sim\.[a-f0-9-]{36}$/);
+    assert.match(message.timestamp, /^\d+$/);
+    assert.ok(Number(message.timestamp) >= earliestSecond && Number(message.timestamp) <= Math.floor(Date.now() / 1000));
+    assert.deepEqual([message.type, message.text.body], ['text', body]);
+    const sentAgain = captured[1].payload.entry[0].changes[0].value.messages[0];
+    assert.notEqual(sentAgain.id, message.id);
+    assert.equal(sentAgain.from_user_id, message.from_user_id);
+
+    // Entrega um único evento de volta, como faria o relay externo.
+    const webhook = await fetch(`${mockBase}/api/webhooks/whatsapp`, {
+      method: 'POST', headers: jsonHeaders, body: JSON.stringify(payload),
+    });
+    assert.equal(webhook.status, 201);
+    const { received } = await webhook.json();
+    const lookup = await (await fetch(`${mockBase}/api/contacts?phone=${encodeURIComponent(phone)}`)).json();
+    assert.equal(lookup.contact.id, received[0].contactId);
+    const conv = await (await fetch(`${mockBase}/api/contacts/${received[0].contactId}`)).json();
+    assert.deepEqual(conv.messages.map((m) => [m.direction, m.body]), [['in', body]]);
+  } finally {
+    await stopServer(app);
+    await new Promise((resolve) => relay.close(resolve));
+  }
 });

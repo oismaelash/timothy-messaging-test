@@ -9,7 +9,7 @@
     "start": "next start",
     "test": "npm run test:unit && npm run test:integration",
     "test:unit": "node --import tsx --test tests/unit.test.ts",
-    "test:integration": "node --import tsx --test tests/outbox.test.ts && node --test tests/e2e.test.mjs tests/persistence.test.mjs"
+    "test:integration": "node --import tsx --test tests/outbox.test.ts && node --test tests/e2e.test.mjs && node --test tests/persistence.test.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.2.17",

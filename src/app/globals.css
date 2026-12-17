@@ -206,3 +206,6 @@ a { color: inherit; }
   .thread-layout.details-open .thread { visibility: hidden; }
   .contact-details { width: 100%; }
 }
+
+.sim-switch { border: 0; background: transparent; color: var(--accent); font-size: 13px; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; padding: 6px 4px; }
+.simulator-switch { color: var(--accent); }

@@ -112,6 +112,17 @@ export default function SimuladorPage() {
     setIdentity({ name, phone });
   }
 
+  function switchClient() {
+    window.localStorage.removeItem(IDENTITY_KEY);
+    try { window.history.replaceState({}, '', '/simulador'); } catch { /* URL pode estar bloqueada em iframe. */ }
+    setIdentity(null);
+    setContactId(null);
+    setMessages([]);
+    setDraft('');
+    setError('');
+    setSending(false);
+  }
+
   async function send(event: React.FormEvent) {
     event.preventDefault();
     if (!identity || !draft.trim() || sending) return;
@@ -148,12 +159,13 @@ export default function SimuladorPage() {
 
   return <main className="chat-product simulator-stage">
     <ChatViewport />
-    <div className="simulator-caption"><a href="/" className="chat-link"><Icon name="back" /> Início</a><span>Simulador • Timothy</span></div>
+    <div className="simulator-caption"><a href="/" className="chat-link"><Icon name="back" /> Início</a><span>Simulador • Timothy</span>{identity ? <button type="button" className="sim-switch" onClick={switchClient}>Trocar de cliente</button> : <span />}</div>
     <section className="simulator-frame" aria-label="Simulador de mensagens">
       <header className="thread-header simulator-header">
         <a href="/" className="chat-icon-button simulator-back" aria-label="Início"><Icon name="back" /></a>
         <Avatar name="Timothy" />
         <div className="thread-who"><strong>Timothy</strong><small>{identity ? 'Conversa simulada' : 'Simulador de mensagens'}</small></div>
+        {identity ? <button type="button" className="chat-icon-button simulator-switch" aria-label="Trocar de cliente" title="Trocar de cliente" onClick={switchClient}><Icon name="switch" /></button> : null}
         <ThemeSwitch />
       </header>
       {!identity ? <form className="simulator-identify" onSubmit={identify}>

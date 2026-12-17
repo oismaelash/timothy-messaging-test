@@ -38,7 +38,25 @@ sem proteção de acesso e ambiente isolado.
 
 ## Como rodar
 
-Requisito: Node.js 18.18+ (testado no 22).
+Requisito: Node.js 18.18+ (testado no 22) ou Docker.
+
+### Com Docker Compose (um comando)
+
+```bash
+docker compose up --build
+```
+
+Abra `http://localhost:3000`. O Compose sobe o app com o Postgres embutido
+(PGlite) persistido no volume `timothy-data`; nao precisa configurar banco nem
+variaveis. Para encerrar use `docker compose down`; para apagar os dados
+sinteticos do volume e comecar limpo use `docker compose down -v`.
+Se a porta 3000 estiver ocupada, rode `PORT=3123 docker compose up --build` e
+abra `http://localhost:3123`. Opcionalmente o compose aceita `DATABASE_URL`
+(Postgres externo), `WHATSAPP_VERIFY_TOKEN`, `WEBHOOKGURU_ENDPOINT`,
+`OPENROUTER_API_KEY` e `OPENROUTER_MODEL` via ambiente; sem eles o app fica no
+modo local inerte.
+
+### Sem Docker
 
 ```bash
 npm install
@@ -59,6 +77,9 @@ Para testar o fluxo de ponta a ponta:
    contato aparece na lista; abra a conversa, responda, mude o status e use
    "Sugerir com IA".
 3. A resposta aparece no simulador em tempo real, sem recarregar a página.
+4. No simulador, o botão **Trocar de cliente** (cabeçalho no celular, legenda no
+   desktop) apaga a identidade local e volta para a tela de identificação, sem
+   recarregar a página, para testar outro cliente fictício na mesma sessão.
 
 ### Interface
 
@@ -90,6 +111,10 @@ npm run test:integration  # outbox (PGlite real), e2e e persistência
 npm run build         # build de produção com checagem de tipos
 ```
 
+Os testes usam diretórios temporários próprios e não gravam contatos em
+`./.data/pg`. Para limpar dados sintéticos criados manualmente no modo local:
+`rm -rf .data/pg`; no Docker: `docker compose down -v`.
+
 - `tests/unit.test.ts`: use cases com mocks das ports — receber mensagem,
   responder pelo CRM, mudar status, sugestões (IA ok, IA falhando, sem
   chave) e o contrato do adapter OpenRouter com fetch mockado.
@@ -98,9 +123,14 @@ npm run build         # build de produção com checagem de tipos
   e marca `published_at`.
 - `tests/e2e.test.mjs`: fluxo completo via HTTP, contrato do webhook com
   exemplos locais (handshake GET, evento de texto e evento de `statuses`),
-  envelope emitido pelo simulador com relay local e tempo real SSE.
+  envelope emitido pelo simulador com relay local e tempo real SSE. O teste
+  força modo local inerte (`OPENROUTER_API_KEY`, `WEBHOOKGURU_ENDPOINT` e
+  `DATABASE_URL` vazios) para não depender do shell.
 - `tests/persistence.test.mjs`: escreve, reinicia o servidor no mesmo
   diretório de dados e confere que as mensagens continuam lá.
+- Total atual: 12 unitários + 8 de integração (3 outbox, 4 e2e, 1 persistência)
+  = 20 testes. A integração roda os arquivos em sequência para dois `next dev`
+  não disputarem o mesmo `.next`.
 
 Validação opcional com dois processos locais e PostgreSQL descartável (sem
 providores externos):

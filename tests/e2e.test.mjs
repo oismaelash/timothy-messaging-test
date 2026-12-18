@@ -11,12 +11,13 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const PORT = 3100;
 const BASE = `http://127.0.0.1:${PORT}`;
+const DATA_DIR = mkdtempSync(join(tmpdir(), 'timothy-e2e-'));
 let server;
 
 async function waitForServer(timeoutMs = 90000) {
@@ -31,8 +32,9 @@ async function waitForServer(timeoutMs = 90000) {
 }
 
 before(async () => {
+  // Teste hermetico: ignora chaves/URLs externas do shell e usa o modo local inerte.
   server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'dev', '-H', '127.0.0.1', '-p', String(PORT)], {
-    env: { ...process.env, PGLITE_DIR: mkdtempSync(join(tmpdir(), 'timothy-e2e-')) },
+    env: { ...process.env, PGLITE_DIR: DATA_DIR, OPENROUTER_API_KEY: '', WEBHOOKGURU_ENDPOINT: '', DATABASE_URL: '' },
     stdio: 'ignore',
   });
   await waitForServer();
@@ -45,7 +47,10 @@ async function stopServer(child) {
   await exited;
 }
 
-after(() => stopServer(server));
+after(async () => {
+  await stopServer(server);
+  rmSync(DATA_DIR, { recursive: true, force: true });
+});
 
 function webhookPayload(name, phone, text) {
   return {

@@ -15,6 +15,7 @@ const paths = {
   close: 'm6 6 12 12M18 6 6 18',
   check: 'm5 12 4 4 9-10',
   chevron: 'm7 10 5 5 5-5',
+  switch: 'M4 7h16m0 0-4-4m4 4-4 4M20 17H4m0 0 4 4m-4-4 4-4',
 } as const;
 
 export function Icon({ name }: { name: keyof typeof paths }) {

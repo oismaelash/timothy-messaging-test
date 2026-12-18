@@ -6,7 +6,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -16,8 +17,8 @@ const DATA_DIR = mkdtempSync(join(tmpdir(), 'timothy-persist-'));
 let server;
 
 async function start() {
-  server = spawn('npx', ['next', 'dev', '-p', String(PORT)], {
-    env: { ...process.env, PGLITE_DIR: DATA_DIR },
+  server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'dev', '-H', '127.0.0.1', '-p', String(PORT)], {
+    env: { ...process.env, PGLITE_DIR: DATA_DIR, OPENROUTER_API_KEY: '', WEBHOOKGURU_ENDPOINT: '', DATABASE_URL: '' },
     stdio: 'ignore',
   });
   const startAt = Date.now();
@@ -31,12 +32,19 @@ async function start() {
 }
 
 async function stop() {
-  server?.kill('SIGTERM');
-  await new Promise((r) => setTimeout(r, 2000));
+  const child = server;
+  server = undefined;
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, 'exit');
+  child.kill('SIGTERM');
+  await Promise.race([exited, new Promise((r) => setTimeout(r, 5000))]);
 }
 
 before(start);
-after(stop);
+after(async () => {
+  await stop();
+  rmSync(DATA_DIR, { recursive: true, force: true });
+});
 
 test('dados sobrevivem a reinício do servidor no mesmo diretório', async () => {
   await fetch(`${BASE}/api/webhooks/whatsapp`, {

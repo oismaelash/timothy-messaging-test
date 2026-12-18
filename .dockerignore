@@ -1,0 +1,10 @@
+# Deny everything except the files consumed by the Dockerfile.
+*
+!Dockerfile
+!package.json
+!package-lock.json
+!next.config.mjs
+!next-env.d.ts
+!tsconfig.json
+!src/
+!src/**

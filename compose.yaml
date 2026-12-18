@@ -1,0 +1,25 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:${PORT:-3000}:3000"
+    environment:
+      # A demo local não herda banco nem credenciais do shell ou de .env.
+      DATABASE_URL: ""
+      PGLITE_DIR: /app/.data/pg
+      WEBHOOKGURU_ENDPOINT: ""
+      OPENROUTER_API_KEY: ""
+    volumes:
+      - timothy-data:/app/.data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  timothy-data:

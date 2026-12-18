@@ -4,9 +4,11 @@ Teste prático para a vaga de Analista de Implementação (Timothy): um ambiente
 simples de mensageria que simula o WhatsApp enviando mensagens para um CRM,
 com front-end, back-end e banco de dados.
 
-A [demo já publicada](https://timothy-messaging-test.vercel.app/) roda em outro
-estado do código e não é prova desta versão local. Não use dados reais no CRM
-sem proteção de acesso e ambiente isolado.
+A [demo hospedada](https://timothy-messaging-test.vercel.app/) estava no commit
+`8da4e96` em 17/12/2026, antes das mudanças locais descritas abaixo. O status
+"Ready" do Vercel confirma o build, não o funcionamento da demo, nem o conteúdo
+ou a limpeza do banco hospedado. Para testar esta versão com dados fictícios,
+use o ambiente local abaixo.
 
 ## O que está pronto
 
@@ -38,48 +40,62 @@ sem proteção de acesso e ambiente isolado.
 
 ## Como rodar
 
-Requisito: Node.js 18.18+ (testado no 22) ou Docker.
+### Docker Compose (um comando)
 
-### Com Docker Compose (um comando)
+Com Docker Engine 28 ou mais recente (ou Docker Desktop atualizado) em
+execução e Compose v2 instalado, rode na raiz do projeto:
 
 ```bash
 docker compose up --build
 ```
 
-Abra `http://localhost:3000`. O Compose sobe o app com o Postgres embutido
-(PGlite) persistido no volume `timothy-data`; nao precisa configurar banco nem
-variaveis. Para encerrar use `docker compose down`; para apagar os dados
-sinteticos do volume e comecar limpo use `docker compose down -v`.
-Se a porta 3000 estiver ocupada, rode `PORT=3123 docker compose up --build` e
-abra `http://localhost:3123`. Opcionalmente o compose aceita `DATABASE_URL`
-(Postgres externo), `WHATSAPP_VERIFY_TOKEN`, `WEBHOOKGURU_ENDPOINT`,
-`OPENROUTER_API_KEY` e `OPENROUTER_MODEL` via ambiente; sem eles o app fica no
-modo local inerte.
+Abra `http://localhost:3000` quando o servidor estiver pronto. A primeira
+execução baixa a imagem Node e instala dependências. Depois do build, o app
+escuta apenas no endereço de loopback da máquina. O Compose usa um banco
+PGlite próprio no volume `timothy-data`, sem copiar arquivos de ambiente ou
+usar WebhookGuru, OpenRouter ou banco hospedado. Não precisa de chaves.
+Se a porta 3000 estiver ocupada, use `PORT=3123 docker compose up --build`
+e abra `http://localhost:3123`.
 
-### Sem Docker
+`docker compose down` para o ambiente e mantém os dados locais. Se quiser
+começar com o banco vazio, **somente se puder apagar todos os dados locais
+criados por este Compose**, rode `docker compose down --volumes` antes do
+próximo `up`. Isso remove o volume deste projeto, não toca no ambiente
+hospedado e não limpa a identidade salva pelo navegador. Use **Trocar de cliente**
+ou uma janela privada para começar com um navegador sem identidade.
+
+### Alternativa sem Docker
+
+Requisito: Node.js 18.18+ (testado no 22).
 
 ```bash
-npm install
-npm run dev        # http://localhost:3000
+npm ci
+npm run dev -- --hostname 127.0.0.1
 ```
 
-Não precisa instalar banco: sem `DATABASE_URL`, o app sobe um Postgres
-embutido (PGlite) e persiste em `./.data/pg` — os dados sobrevivem a reinício
-(coberto por teste). Sem nenhuma variável de ambiente, tudo roda local e
-inerte: envio direto (sem WebhookGuru) e sugestões locais (sem IA externa).
-Veja `.env.example` para todos os nomes.
+Sem `DATABASE_URL`, o app usa PGlite em `./.data/pg`. Sem variáveis de
+provedores, o envio é direto e as sugestões são locais. Para este teste, não
+carregue arquivos de ambiente ou credenciais de um ambiente hospedado. Veja
+`.env.example` para os nomes reconhecidos em outras configurações.
 
-Para testar o fluxo de ponta a ponta:
-1. Abra `http://localhost:3000/simulador` em uma aba, identifique-se e envie
-   mensagens (é o "celular do cliente"). Dica: `?nome=&telefone=` na URL já
-   abre a conversa identificada.
-2. Abra `http://localhost:3000/crm` em outra aba (a tela do atendente): o
-   contato aparece na lista; abra a conversa, responda, mude o status e use
-   "Sugerir com IA".
-3. A resposta aparece no simulador em tempo real, sem recarregar a página.
-4. No simulador, o botão **Trocar de cliente** (cabeçalho no celular, legenda no
-   desktop) apaga a identidade local e volta para a tela de identificação, sem
-   recarregar a página, para testar outro cliente fictício na mesma sessão.
+### Testar o fluxo
+
+1. Abra `http://localhost:3000/simulador`, use uma identidade fictícia
+   (por exemplo, Cliente Alfa, `+1 202 555 0123`) e envie uma mensagem.
+2. Abra `http://localhost:3000/crm` em outra aba. Escolha o contato, responda
+   e confira a resposta no simulador sem recarregar. Experimente mudar o
+   status e usar **Sugerir com IA** para ver sugestões locais.
+3. No simulador, clique em **Trocar de cliente** e informe outro telefone fictício
+   (por exemplo, Cliente Beta, `+1 202 555 0142`). O histórico anterior sai da
+   tela. Volte ao mesmo telefone de Alfa para reabrir sua conversa. A troca
+   não exclui mensagens do banco. Se houver um rascunho, o simulador pede
+   confirmação antes de descartá-lo; durante um envio, aguarde a conclusão.
+
+O telefone identifica a conversa, então use o mesmo formato ao voltar a um
+cliente. Links locais antigos com `?nome=&telefone=` ainda funcionam. O app
+remove esses parâmetros da barra depois de ler o link; prefira a interface e
+nunca coloque dados reais nesses links. Trocar cliente é um recurso de demo,
+não um login ou controle de acesso.
 
 ### Interface
 
@@ -112,8 +128,10 @@ npm run build         # build de produção com checagem de tipos
 ```
 
 Os testes usam diretórios temporários próprios e não gravam contatos em
-`./.data/pg`. Para limpar dados sintéticos criados manualmente no modo local:
-`rm -rf .data/pg`; no Docker: `docker compose down -v`.
+`./.data/pg`. Para recomeçar com o banco vazio no modo Node, use um diretório
+local novo, por exemplo `PGLITE_DIR="$(mktemp -d)" npm run dev -- --hostname 127.0.0.1`.
+Isso não apaga o banco anterior. Para volumes do Compose, siga o aviso de
+reset acima. Não use esses procedimentos para limpeza de banco hospedado.
 
 - `tests/unit.test.ts`: use cases com mocks das ports — receber mensagem,
   responder pelo CRM, mudar status, sugestões (IA ok, IA falhando, sem

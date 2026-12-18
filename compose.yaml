@@ -4,15 +4,13 @@ services:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "${PORT:-3000}:3000"
+      - "127.0.0.1:${PORT:-3000}:3000"
     environment:
-      # Sem DATABASE_URL o app usa o Postgres embutido (PGlite) no volume.
-      DATABASE_URL: "${DATABASE_URL:-}"
+      # A demo local não herda banco nem credenciais do shell ou de .env.
+      DATABASE_URL: ""
       PGLITE_DIR: /app/.data/pg
-      WHATSAPP_VERIFY_TOKEN: "${WHATSAPP_VERIFY_TOKEN:-timothy-verify-token}"
-      WEBHOOKGURU_ENDPOINT: "${WEBHOOKGURU_ENDPOINT:-}"
-      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
-      OPENROUTER_MODEL: "${OPENROUTER_MODEL:-deepseek/deepseek-v4.1-flash}"
+      WEBHOOKGURU_ENDPOINT: ""
+      OPENROUTER_API_KEY: ""
     volumes:
       - timothy-data:/app/.data
     healthcheck:

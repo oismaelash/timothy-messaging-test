@@ -10,7 +10,8 @@ FROM node:22-bookworm-slim AS builder
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
-COPY . .
+COPY next.config.mjs next-env.d.ts tsconfig.json ./
+COPY src ./src
 RUN npm run build
 
 FROM node:22-bookworm-slim AS runner

@@ -4,11 +4,15 @@ Teste prático para a vaga de Analista de Implementação (Timothy): um ambiente
 simples de mensageria que simula o WhatsApp enviando mensagens para um CRM,
 com front-end, back-end e banco de dados.
 
-A [demo hospedada](https://timothy-messaging-test.vercel.app/) estava no commit
-`8da4e96` em 17/12/2026, antes das mudanças locais descritas abaixo. O status
-"Ready" do Vercel confirma o build, não o funcionamento da demo, nem o conteúdo
-ou a limpeza do banco hospedado. Para testar esta versão com dados fictícios,
-use o ambiente local abaixo.
+A [demo hospedada](https://timothy-messaging-test.vercel.app/) está publicada
+a partir da branch `main` no commit `62fb8b8` (após o PR #3) e responde em `/`,
+`/simulador` e `/crm` (HTTP 200). Em 18/12/2026 o fluxo simulador -> CRM ->
+resposta em tempo real foi verificado nessa demo com identidade fictícia. O
+deploy do Vercel confirma o build, não a limpeza do banco hospedado: o banco
+da demo pode conter contatos sintéticos de verificações anteriores e não é
+limpo por `docker compose down -v` (que atua só no volume local). Para testar
+esta versão com dados fictícios do zero, use o ambiente local abaixo; o CRM da
+demo é público e não tem autenticação, então não use dados reais ou sensíveis.
 
 ## O que está pronto
 
